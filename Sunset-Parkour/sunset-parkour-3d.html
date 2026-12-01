@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Sunset Parkour 3D</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+        body, html { width: 100%; height: 100%; overflow: hidden; background: #12081c; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; touch-action: none; }
+        #game-container { width: 100%; height: 100%; display: block; }
+        #ui-layer { position: absolute; inset: 0; pointer-events: none; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; z-index: 5; }
+        .hud { display: flex; justify-content: space-between; align-items: center; }
+        .badge { background: rgba(14, 12, 24, 0.65); color: #fff; font-size: 20px; font-weight: 800; padding: 10px 20px; border-radius: 16px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.15); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); display: flex; align-items: center; gap: 8px; }
+        #trick-popup { align-self: center; font-size: 28px; font-weight: 900; color: #FFE082; text-transform: uppercase; letter-spacing: 2px; text-shadow: 0 0 20px rgba(255, 160, 0, 0.8), 0 4px 12px rgba(0, 0, 0, 0.85); opacity: 0; transform: translateY(16px) scale(0.85); transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
+        #trick-popup.show { opacity: 1; transform: translateY(0) scale(1); }
+        .screen { position: absolute; inset: 0; background: radial-gradient(circle at center, rgba(28, 14, 42, 0.72) 0%, rgba(10, 6, 18, 0.94) 100%); backdrop-filter: blur(8px); display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; text-align: center; z-index: 10; padding: 24px; }
+        .hidden { display: none !important; }
+        h1 { font-size: 46px; font-weight: 900; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 12px; background: linear-gradient(135deg, #FFF59D 0%, #FFB74D 45%, #FF5252 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 4px 16px rgba(255, 112, 67, 0.4)); }
+        p { font-size: 16px; color: rgba(255, 255, 255, 0.85); margin-bottom: 32px; line-height: 1.6; max-width: 360px; }
+        button { background: linear-gradient(135deg, #FF6D00 0%, #FF3D00 100%); color: #fff; border: none; padding: 18px 54px; font-size: 18px; font-weight: 800; border-radius: 14px; cursor: pointer; box-shadow: 0 10px 28px rgba(255, 61, 0, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.4); transition: transform 0.14s ease, box-shadow 0.14s ease; text-transform: uppercase; letter-spacing: 1px; }
+        button:active { transform: scale(0.95); box-shadow: 0 4px 14px rgba(255, 61, 0, 0.4); }
+    </style>
+    <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+</head>
+<body>
+    <div id="game-container"></div>
+    <div id="ui-layer">
+        <div class="hud">
+            <div class="badge">🪙 <span id="coins-count">0</span></div>
+            <div class="badge">🏆 <span id="score-count">0</span> м</div>
+        </div>
+        <div id="trick-popup">ФРОНТФЛИП +50</div>
+        <div></div>
+    </div>
+    <div id="menu-screen" class="screen">
+        <h1>Sunset Parkour</h1>
+        <p>Свайпай по экрану или жми стрелки / WASD.<br>Делай сальто над барьерами и скользи под щитами!</p>
+        <button id="start-btn">Играть</button>
+    </div>
+    <div id="gameover-screen" class="screen hidden">
+        <h1>Финиш!</h1>
+        <p>Собрано монет: <b id="final-coins">0</b><br>Дистанция: <b id="final-score">0</b> м</p>
+        <button id="restart-btn">Ещё раз</button>
+    </div>
+
+    <script>
+        const isVK = typeof vkBridge !== 'undefined';
+        if (isVK) vkBridge.send('VKWebAppInit').catch(() => {});
+        const showVKAd = () => { if (isVK) vkBridge.send('VKWebAppShowNativeAds', { ad_format: 'interstitial' }).catch(() => {}); };
+        const saveVKScore = (s) => { if (isVK) vkBridge.send('VKWebAppStorageSet', { key: 'high_score', value: String(s) }).catch(() => {}); };
+
+        const Textures = {
+            road() {
+                const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#1E2229'; ctx.fillRect(0, 0, 512, 512);
+                for (let i = 0; i < 12000; i++) {
+                    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.12)';
+                    ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+                }
+                ctx.fillStyle = '#90A4AE'; ctx.fillRect(0, 0, 24, 512); ctx.fillRect(488, 0, 24, 512);
+                ctx.fillStyle = '#FF3D00';
+                for (let y = 0; y < 512; y += 64) { ctx.fillRect(0, y, 24, 32); ctx.fillRect(488, y, 24, 32); }
+                ctx.fillStyle = 'rgba(255, 213, 79, 0.85)';
+                for (let y = 16; y < 512; y += 64) { ctx.fillRect(174, y, 8, 36); ctx.fillRect(330, y, 8, 36); }
+                const tex = new THREE.CanvasTexture(c);
+                tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+                tex.repeat.set(1, 18);
+                return tex;
+            },
+            roadRoughness() {
+                const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#B0B0B0'; ctx.fillRect(0, 0, 256, 256);
+                for (let i = 0; i < 18; i++) {
+                    const grad = ctx.createRadialGradient(Math.random() * 256, Math.random() * 256, 4, Math.random() * 256, Math.random() * 256, 45);
+                    grad.addColorStop(0, 'rgba(35,35,35,0.75)');
+                    grad.addColorStop(1, 'rgba(176,176,176,0)');
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(0, 0, 256, 256);
+                }
+                const tex = new THREE.CanvasTexture(c);
+                tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+                tex.repeat.set(1, 18);
+                return tex;
+            },
+            fabric(baseHex, weaveHex) {
+                const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = baseHex; ctx.fillRect(0, 0, 128, 128);
+                ctx.fillStyle = weaveHex;
+                for (let y = 0; y < 128; y += 4) {
+                    for (let x = (y % 8 === 0 ? 0 : 2); x < 128; x += 4) ctx.fillRect(x, y, 2, 2);
+                }
+                const tex = new THREE.CanvasTexture(c);
+                tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+                tex.repeat.set(6, 6);
+                return tex;
+            },
+            building(baseColor, accentColor, signText) {
+                const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = baseColor; ctx.fillRect(0, 0, 256, 512);
+                ctx.fillStyle = 'rgba(0,0,0,0.09)';
+                for (let y = 0; y < 512; y += 16) ctx.fillRect(0, y, 256, 2);
+                for (let y = 26; y < 395; y += 54) {
+                    for (let x = 20; x < 220; x += 56) {
+                        ctx.fillStyle = '#141820'; ctx.fillRect(x - 3, y - 3, 42, 42);
+                        const lit = Math.random() > 0.35;
+                        const grad = ctx.createLinearGradient(x, y, x + 36, y + 36);
+                        grad.addColorStop(0, lit ? '#FFE082' : '#263238');
+                        grad.addColorStop(1, lit ? '#FF7043' : '#101418');
+                        ctx.fillStyle = grad; ctx.fillRect(x, y, 36, 36);
+                        ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x + 4, y + 4, 10, 28);
+                    }
+                }
+                ctx.fillStyle = accentColor; ctx.fillRect(0, 418, 256, 94);
+                ctx.fillStyle = '#12141C'; ctx.fillRect(16, 432, 224, 68);
+                ctx.fillStyle = '#FFD54F'; ctx.font = '900 22px sans-serif'; ctx.textAlign = 'center';
+                ctx.fillText(signText, 128, 474);
+                return new THREE.CanvasTexture(c);
+            },
+            hazard() {
+                const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#FFAB00'; ctx.fillRect(0, 0, 256, 128);
+                ctx.fillStyle = '#18181C';
+                for (let x = -128; x < 384; x += 48) {
+                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 24, 0); ctx.lineTo(x - 24, 128); ctx.lineTo(x - 48, 128); ctx.fill();
+                }
+                return new THREE.CanvasTexture(c);
+            },
+            sunGlow() {
+                const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+                const ctx = c.getContext('2d');
+                const grad = ctx.createRadialGradient(64, 64, 10, 64, 64, 64);
+                grad.addColorStop(0, 'rgba(255, 245, 157, 1)');
+                grad.addColorStop(0.35, 'rgba(255, 167, 38, 0.65)');
+                grad.addColorStop(0.7, 'rgba(255, 87, 34, 0.2)');
+                grad.addColorStop(1, 'rgba(255, 87, 34, 0)');
+                ctx.fillStyle = grad; ctx.fillRect(0, 0, 128, 128);
+                return new THREE.CanvasTexture(c);
+            }
+        };
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xFF7E5F);
+        scene.fog = new THREE.FogExp2(0xFF7E5F, 0.0115);
+
+        const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 150);
+        camera.position.set(0, 3.1, 4.7);
+        camera.lookAt(0, 1.45, -6);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+        document.getElementById('game-container').appendChild(renderer.domElement);
+
+        const composer = new THREE.EffectComposer(renderer);
+        composer.addPass(new THREE.RenderPass(scene, camera));
+        const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.45, 0.6, 0.85);
+        composer.addPass(bloomPass);
+
+        const skyCanvas = document.createElement('canvas'); skyCanvas.width = 32; skyCanvas.height = 256;
+        const sCtx = skyCanvas.getContext('2d');
+        const skyGrad = sCtx.createLinearGradient(0, 0, 0, 256);
+        skyGrad.addColorStop(0, '#140C2E');
+        skyGrad.addColorStop(0.32, '#6A1B4D');
+        skyGrad.addColorStop(0.52, '#FF7E5F');
+        skyGrad.addColorStop(1, '#FEB47B');
+        sCtx.fillStyle = skyGrad; sCtx.fillRect(0, 0, 32, 256);
+        scene.add(new THREE.Mesh(
+            new THREE.SphereGeometry(125, 20, 14),
+            new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(skyCanvas), side: THREE.BackSide, fog: false })
+        ));
+
+        const sunGroup = new THREE.Group();
+        sunGroup.position.set(-14, 19, -105);
+        const sunCore = new THREE.Mesh(
+            new THREE.CircleGeometry(13, 32),
+            new THREE.MeshBasicMaterial({ color: 0xFFF9C4, fog: false })
+        );
+        const sunHalo = new THREE.Mesh(
+            new THREE.PlaneGeometry(58, 58),
+            new THREE.MeshBasicMaterial({ map: Textures.sunGlow(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
+        );
+        sunHalo.position.z = -0.5;
+        sunGroup.add(sunCore, sunHalo);
+        scene.add(sunGroup);
+
+        scene.add(new THREE.HemisphereLight(0xFFE0B2, 0x26142C, 0.9));
+
+        const dirLight = new THREE.DirectionalLight(0xFFD54F, 1.35);
+        dirLight.position.set(-12, 24, 14);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.set(1024, 1024);
+        dirLight.shadow.camera.near = 2;
+        dirLight.shadow.camera.far = 55;
+        dirLight.shadow.camera.left = -12;
+        dirLight.shadow.camera.right = 12;
+        dirLight.shadow.camera.top = 18;
+        dirLight.shadow.camera.bottom = -12;
+        dirLight.shadow.bias = -0.0005;
+        scene.add(dirLight);
+
+        const rimLight = new THREE.DirectionalLight(0x40C4FF, 0.65);
+        rimLight.position.set(10, 9, -14);
+        scene.add(rimLight);
+
+        const roadTex = Textures.road();
+        const roadRoughTex = Textures.roadRoughness();
+        const road = new THREE.Mesh(
+            new THREE.PlaneGeometry(9.6, 180),
+            new THREE.MeshStandardMaterial({ map: roadTex, roughnessMap: roadRoughTex, roughness: 0.75, metalness: 0.15 })
+        );
+        road.rotation.x = -Math.PI / 2;
+        road.position.z = -70;
+        road.receiveShadow = true;
+        scene.add(road);
+
+        const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xB0BEC5, roughness: 0.85 });
+        [-7.8, 7.8].forEach(x => {
+            const sw = new THREE.Mesh(new THREE.BoxGeometry(6, 0.3, 180), sidewalkMat);
+            sw.position.set(x, 0.1, -70);
+            sw.receiveShadow = true;
+            scene.add(sw);
+        });
+
+        const envObjects = [];
+        const bConfigs = [
+            ['#D7A894', '#BF360C', 'SUNSET AVE'],
+            ['#E59866', '#1B4F72', 'OCEAN CLUB'],
+            ['#D4AC0D', '#78281F', 'PALM PLAZA'],
+            ['#AF7AC5', '#1F618D', 'NEON ARCADE']
+        ];
+        const bMaterials = bConfigs.map(c => new THREE.MeshStandardMaterial({ map: Textures.building(c[0], c[1], c[2]), roughness: 0.75 }));
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5D4037, roughness: 0.9 });
+        const leafMat = new THREE.MeshStandardMaterial({ color: 0x2E7D32, roughness: 0.65, side: THREE.DoubleSide });
+
+        function createPalmTree() {
+            const palm = new THREE.Group();
+            for (let i = 0; i < 6; i++) {
+                const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.17 - i * 0.015, 0.21 - i * 0.015, 1.1, 7), trunkMat);
+                seg.position.set(Math.sin(i * 0.25) * 0.35, i * 0.95 + 0.5, 0);
+                seg.rotation.z = -Math.cos(i * 0.25) * 0.12;
+                seg.castShadow = true;
+                palm.add(seg);
+            }
+            const topX = Math.sin(5 * 0.25) * 0.35;
+            for (let a = 0; a < 7; a++) {
+                const angle = (a / 7) * Math.PI * 2;
+                const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.65, 2.7, 4), leafMat);
+                leaf.scale.set(1, 1, 0.2);
+                leaf.position.set(topX + Math.cos(angle) * 1.1, 5.5, Math.sin(angle) * 1.1);
+                leaf.rotation.z = -Math.cos(angle) * 1.1;
+                leaf.rotation.x = Math.sin(angle) * 1.1;
+                palm.add(leaf);
+            }
+            return palm;
+        }
+
+        for (let z = 10; z > -140; z -= 14) {
+            [-1, 1].forEach(side => {
+                const h = 11 + Math.random() * 9;
+                const building = new THREE.Mesh(new THREE.BoxGeometry(8, h, 11), bMaterials[Math.floor(Math.random() * bMaterials.length)]);
+                building.position.set(side * 13.5, h / 2, z);
+                building.castShadow = true;
+                building.receiveShadow = true;
+                scene.add(building);
+                envObjects.push(building);
+
+                const palm = createPalmTree();
+                palm.position.set(side * 6.2, 0.2, z + 5);
+                palm.rotation.y = Math.random() * Math.PI;
+                scene.add(palm);
+                envObjects.push(palm);
+            });
+        }
+
+        function createSculptedLimb(pointsArray, segments = 20) {
+            const pts = pointsArray.map(p => new THREE.Vector2(p[0], p[1]));
+            const curve = new THREE.SplineCurve(pts);
+            const geo = new THREE.LatheGeometry(curve.getPoints(24), segments);
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        const player = new THREE.Group();
+        const flipPivot = new THREE.Group();
+        flipPivot.position.y = 0.95;
+        player.add(flipPivot);
+
+        const rig = { root: new THREE.Group() };
+        rig.root.position.y = -0.95;
+        flipPivot.add(rig.root);
+
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xF2C29B, roughness: 0.5 });
+        const hoodieMat = new THREE.MeshStandardMaterial({ map: Textures.fabric('#1E88E5', '#1565C0'), roughness: 0.8 });
+        const hoodieDarkMat = new THREE.MeshStandardMaterial({ color: 0x0D47A1, roughness: 0.85 });
+        const pantsMat = new THREE.MeshStandardMaterial({ map: Textures.fabric('#263238', '#1C262B'), roughness: 0.85 });
+        const shoeMat = new THREE.MeshStandardMaterial({ color: 0xFAFAFA, roughness: 0.35 });
+        const shoeAccentMat = new THREE.MeshStandardMaterial({ color: 0xFF3D00, roughness: 0.45 });
+        const bagMat = new THREE.MeshStandardMaterial({ color: 0x1A1A1E, roughness: 0.7 });
+        const hairMat = new THREE.MeshStandardMaterial({ color: 0x261A12, roughness: 0.85 });
+
+        const pelvis = new THREE.Mesh(
+            createSculptedLimb([[0.01, -0.14], [0.16, -0.10], [0.21, 0.0], [0.19, 0.12], [0.16, 0.16]], 20),
+            pantsMat
+        );
+        pelvis.scale.set(1.22, 1, 0.86);
+        pelvis.position.y = 0.94;
+        pelvis.castShadow = true;
+        rig.root.add(pelvis);
+
+        rig.torso = new THREE.Group();
+        rig.torso.position.y = 1.04;
+        rig.root.add(rig.torso);
+
+        const chest = new THREE.Mesh(
+            createSculptedLimb([[0.16, 0.0], [0.18, 0.12], [0.17, 0.24], [0.21, 0.38], [0.24, 0.50], [0.17, 0.57], [0.09, 0.60]], 24),
+            hoodieMat
+        );
+        chest.scale.set(1.25, 1, 0.82);
+        chest.castShadow = true;
+        rig.torso.add(chest);
+
+        const hood = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.065, 10, 18, Math.PI * 1.35), hoodieDarkMat);
+        hood.position.set(0, 0.54, 0.06);
+        hood.rotation.set(0.85, 0, Math.PI * 0.82);
+        rig.torso.add(hood);
+
+        const backpack = new THREE.Mesh(
+            createSculptedLimb([[0.01, -0.22], [0.17, -0.19], [0.19, 0.0], [0.17, 0.19], [0.01, 0.22]], 18),
+            bagMat
+        );
+        backpack.scale.set(1.1, 1.05, 0.65);
+        backpack.position.set(0, 0.30, 0.21);
+        backpack.castShadow = true;
+        rig.torso.add(backpack);
+
+        const stripe = new THREE.Mesh(
+            new THREE.BoxGeometry(0.24, 0.035, 0.02),
+            new THREE.MeshStandardMaterial({ color: 0x00E5FF, emissive: 0x00E5FF, emissiveIntensity: 1.5 })
+        );
+        stripe.position.set(0, 0.26, 0.34);
+        rig.torso.add(stripe);
+
+        [-0.14, 0.14].forEach(x => {
+            const strap = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.022, 8, 14, Math.PI), bagMat);
+            strap.position.set(x, 0.42, -0.02);
+            strap.rotation.y = Math.PI / 2;
+            rig.torso.add(strap);
+        });
+
+        const neck = new THREE.Mesh(createSculptedLimb([[0.085, 0], [0.075, 0.08], [0.082, 0.15]], 16), skinMat);
+        neck.position.y = 0.57;
+        rig.torso.add(neck);
+
+        rig.head = new THREE.Group();
+        rig.head.position.y = 0.77;
+        rig.torso.add(rig.head);
+
+        const cranium = new THREE.Mesh(
+            createSculptedLimb([[0.01, -0.14], [0.075, -0.11], [0.115, -0.04], [0.13, 0.04], [0.115, 0.12], [0.06, 0.16], [0.01, 0.17]], 22),
+            skinMat
+        );
+        cranium.scale.set(0.92, 1.05, 1.02);
+        cranium.castShadow = true;
+        rig.head.add(cranium);
+
+        [-0.118, 0.118].forEach(x => {
+            const ear = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), skinMat);
+            ear.scale.set(0.5, 1.2, 0.8);
+            ear.position.set(x, 0.0, 0.01);
+            rig.head.add(ear);
+        });
+
+        const hairBase = new THREE.Mesh(new THREE.SphereGeometry(0.136, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+        hairBase.scale.set(0.95, 1.05, 1.05);
+        hairBase.position.set(0, 0.02, 0.015);
+        hairBase.rotation.x = -0.18;
+        rig.head.add(hairBase);
+
+        for (let i = 0; i < 7; i++) {
+            const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.11, 7), hairMat);
+            tuft.position.set((i - 3) * 0.032, 0.15, -0.04 + Math.abs(i - 3) * 0.012);
+            tuft.rotation.set(-0.45, 0, (3 - i) * 0.18);
+            rig.head.add(tuft);
+        }
+
+        const headphones = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.016, 8, 16, Math.PI * 1.4), bagMat);
+        headphones.position.set(0, 0.61, -0.01);
+        headphones.rotation.set(Math.PI / 2 - 0.15, 0, Math.PI * 0.8);
+        rig.torso.add(headphones);
+
+        const upperArmGeo = createSculptedLimb([[0.072, -0.26], [0.082, -0.14], [0.086, 0.0]], 16);
+        const foreArmGeo = createSculptedLimb([[0.048, -0.22], [0.062, -0.10], [0.068, 0.0]], 16);
+
+        function createArm(side) {
+            const shoulder = new THREE.Group();
+            shoulder.position.set(side * 0.28, 0.51, 0);
+
+            shoulder.add(new THREE.Mesh(new THREE.SphereGeometry(0.088, 12, 12), hoodieMat));
+            const upperArm = new THREE.Mesh(upperArmGeo, hoodieMat);
+            upperArm.castShadow = true;
+            shoulder.add(upperArm);
+
+            const elbow = new THREE.Group();
+            elbow.position.y = -0.26;
+            shoulder.add(elbow);
+
+            elbow.add(new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), hoodieMat));
+            const foreArm = new THREE.Mesh(foreArmGeo, hoodieMat);
+            foreArm.castShadow = true;
+            elbow.add(foreArm);
+
+            const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.048, 0.035, 12), hoodieDarkMat);
+            cuff.position.y = -0.22;
+            elbow.add(cuff);
+
+            const hand = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), skinMat);
+            hand.scale.set(0.85, 1.25, 0.65);
+            hand.position.y = -0.265;
+            elbow.add(hand);
+
+            rig.torso.add(shoulder);
+            return { shoulder, elbow };
+        }
+        rig.leftArm = createArm(-1);
+        rig.rightArm = createArm(1);
+
+        const thighGeo = createSculptedLimb([[0.082, -0.38], [0.105, -0.20], [0.118, -0.05], [0.115, 0.0]], 18);
+        const shinGeo = createSculptedLimb([[0.052, -0.37], [0.065, -0.26], [0.084, -0.13], [0.08, 0.0]], 18);
+
+        function createLeg(side) {
+            const hip = new THREE.Group();
+            hip.position.set(side * 0.135, 0.88, 0);
+
+            hip.add(new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 12), pantsMat));
+            const thigh = new THREE.Mesh(thighGeo, pantsMat);
+            thigh.castShadow = true;
+            hip.add(thigh);
+
+            const knee = new THREE.Group();
+            knee.position.y = -0.38;
+            hip.add(knee);
+
+            knee.add(new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), pantsMat));
+            const shin = new THREE.Mesh(shinGeo, pantsMat);
+            shin.castShadow = true;
+            knee.add(shin);
+
+            const ankle = new THREE.Group();
+            ankle.position.y = -0.38;
+            knee.add(ankle);
+
+            const shoeUpper = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), shoeMat);
+            shoeUpper.scale.set(0.85, 0.65, 1.65);
+            shoeUpper.position.set(0, -0.02, -0.045);
+            shoeUpper.castShadow = true;
+
+            const sole = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.038, 0.28), shoeAccentMat);
+            sole.position.set(0, -0.058, -0.045);
+
+            const heel = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.065, 0.07), shoeAccentMat);
+            heel.position.set(0, -0.025, 0.06);
+
+            ankle.add(shoeUpper, sole, heel);
+            rig.root.add(hip);
+            return { hip, knee, ankle };
+        }
+        rig.leftLeg = createLeg(-1);
+        rig.rightLeg = createLeg(1);
+
+        scene.add(player);
+
+        const LANES = [-2.6, 0, 2.6];
+        let currentLane = 1, isPlaying = false;
+        let score = 0, coins = 0, gameSpeed = 18.0, deathCount = 0;
+
+        let velocityY = 0, isJumping = false, jumpBuffer = 0;
+        let isSliding = false, slideTimer = 0;
+        let currentTrick = null, trickProgress = 0, screenShake = 0, runCycle = 0;
+
+        const TRICKS = [
+            { name: 'Фронтфлип', rx: Math.PI * 2, ry: 0, rz: 0, bonus: 50 },
+            { name: 'Двойное сальто', rx: Math.PI * 4, ry: 0, rz: 0, bonus: 100 },
+            { name: 'Арабское сальто', rx: Math.PI * 2, ry: Math.PI, rz: 0, bonus: 80 },
+            { name: 'Боковое сальто', rx: 0, ry: 0, rz: Math.PI * 2, bonus: 60 },
+            { name: 'Винт 360°', rx: 0, ry: Math.PI * 2, rz: 0, bonus: 50 },
+            { name: 'Паркур-вольт', rx: Math.PI * 2, ry: 0.5, rz: 0.6, bonus: 70 }
+        ];
+        let trickIndex = 0;
+
+        const hazardMat = new THREE.MeshStandardMaterial({ map: Textures.hazard(), roughness: 0.55 });
+        const postMat = new THREE.MeshStandardMaterial({ color: 0x37474F, metalness: 0.6, roughness: 0.35 });
+        const carBodyMat = new THREE.MeshStandardMaterial({ color: 0x1565C0, roughness: 0.25, metalness: 0.65 });
+        const carGlassMat = new THREE.MeshStandardMaterial({ color: 0x101820, roughness: 0.1, metalness: 0.9 });
+        const tailLightMat = new THREE.MeshStandardMaterial({ color: 0xFF1744, emissive: 0xFF1744, emissiveIntensity: 2.0 });
+
+        const coinGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.11, 20);
+        coinGeo.rotateX(Math.PI / 2);
+        const coinMat = new THREE.MeshStandardMaterial({ color: 0xFFD700, emissive: 0xFF8F00, emissiveIntensity: 0.6, metalness: 0.8, roughness: 0.2 });
+        const particleGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+
+        const obsPools = { low: [], high: [], block: [] };
+        const activeObstacles = [];
+        const coinPool = [];
+        const activeCoins = [];
+        const particlePool = [];
+        const activeParticles = [];
+        let spawnTimer = 0;
+
+        function buildObstacleMesh(type) {
+            const g = new THREE.Group();
+            if (type === 'low') {
+                const board = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.52, 0.24), hazardMat);
+                board.position.y = 0.72; board.castShadow = true;
+                const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.98, 8), postMat); p1.position.set(-0.9, 0.49, 0);
+                const p2 = p1.clone(); p2.position.x = 0.9;
+                g.add(board, p1, p2);
+                g.userData = { type, minY: 0, maxY: 1.0, halfW: 0.92, halfD: 0.28 };
+            } else if (type === 'high') {
+                const board = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 0.28), hazardMat);
+                board.position.y = 1.92; board.castShadow = true;
+                const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 2.55, 8), postMat); p1.position.set(-1.0, 1.28, 0);
+                const p2 = p1.clone(); p2.position.x = 1.0;
+                g.add(board, p1, p2);
+                g.userData = { type, minY: 1.15, maxY: 2.65, halfW: 0.92, halfD: 0.28 };
+            } else {
+                const body = new THREE.Mesh(new THREE.BoxGeometry(2.15, 2.15, 3.6), carBodyMat);
+                body.position.y = 1.25; body.castShadow = true;
+                const glass = new THREE.Mesh(new THREE.BoxGeometry(2.17, 0.65, 3.62), carGlassMat);
+                glass.position.y = 1.75;
+                const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.26, 3.64), hazardMat);
+                stripe.position.y = 0.95;
+                const lightL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, 0.06), tailLightMat);
+                lightL.position.set(-0.72, 0.85, 1.81);
+                const lightR = lightL.clone();
+                lightR.position.x = 0.72;
+                g.add(body, glass, stripe, lightL, lightR);
+                g.userData = { type, minY: 0, maxY: 2.32, halfW: 0.92, halfD: 1.65 };
+            }
+            g.visible = false;
+            scene.add(g);
+            return g;
+        }
+
+        for (let i = 0; i < 6; i++) {
+            obsPools.low.push(buildObstacleMesh('low'));
+            obsPools.high.push(buildObstacleMesh('high'));
+            obsPools.block.push(buildObstacleMesh('block'));
+        }
+        for (let i = 0; i < 32; i++) {
+            const c = new THREE.Mesh(coinGeo, coinMat);
+            c.visible = false;
+            scene.add(c);
+            coinPool.push(c);
+        }
+        for (let i = 0; i < 36; i++) {
+            const p = new THREE.Mesh(particleGeo, coinMat);
+            p.visible = false;
+            p.userData = { vel: new THREE.Vector3(), life: 0 };
+            scene.add(p);
+            particlePool.push(p);
+        }
+
+        function spawnRow() {
+            const zPos = -92;
+            const obsLane = Math.floor(Math.random() * 3);
+            const r = Math.random();
+            const type = r < 0.38 ? 'low' : (r < 0.72 ? 'high' : 'block');
+
+            const obs = obsPools[type].pop() || buildObstacleMesh(type);
+            obs.position.set(LANES[obsLane], 0, zPos);
+            obs.visible = true;
+            activeObstacles.push(obs);
+
+            const coinLane = (obsLane + 1 + Math.floor(Math.random() * 2)) % 3;
+            for (let i = 0; i < 4; i++) {
+                const coin = coinPool.pop();
+                if (!coin) break;
+                coin.position.set(LANES[coinLane], 0.85, zPos - i * 2.2);
+                coin.rotation.y = 0;
+                coin.visible = true;
+                activeCoins.push(coin);
+            }
+        }
+
+        function spawnSparkles(pos, count = 6) {
+            for (let i = 0; i < count; i++) {
+                const p = particlePool.pop();
+                if (!p) break;
+                p.position.copy(pos);
+                p.scale.setScalar(1);
+                p.userData.vel.set((Math.random() - 0.5) * 6, Math.random() * 5 + 2, (Math.random() - 0.5) * 6);
+                p.userData.life = 0.35;
+                p.visible = true;
+                activeParticles.push(p);
+            }
+        }
+
+        const trickPopup = document.getElementById('trick-popup');
+        let trickPopupTimer = null;
+        function showTrickName(text) {
+            trickPopup.innerText = text;
+            trickPopup.classList.add('show');
+            clearTimeout(trickPopupTimer);
+            trickPopupTimer = setTimeout(() => trickPopup.classList.remove('show'), 900);
+        }
+
+        function moveLeft() { if (isPlaying && currentLane > 0) currentLane--; }
+        function moveRight() { if (isPlaying && currentLane < 2) currentLane++; }
+        function triggerJump() {
+            if (!isPlaying) return;
+            if (!isJumping) {
+                velocityY = 14.8;
+                isJumping = true;
+                endSlide();
+                rig.root.scale.y = 1.0;
+                currentTrick = TRICKS[trickIndex % TRICKS.length];
+                trickIndex++;
+                trickProgress = 0;
+                score += currentTrick.bonus;
+                showTrickName(`${currentTrick.name} +${currentTrick.bonus}`);
+            } else {
+                jumpBuffer = 0.18;
+            }
+        }
+        function triggerSlide() {
+            if (!isPlaying) return;
+            if (isJumping) {
+                velocityY = -28;
+                currentTrick = null;
+                flipPivot.rotation.set(0, 0, 0);
+            }
+            isSliding = true;
+            slideTimer = 0.65;
+        }
+        function endSlide() { isSliding = false; }
+
+        window.addEventListener('keydown', e => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') moveLeft();
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') moveRight();
+            if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') triggerJump();
+            if (e.code === 'ArrowDown' || e.code === 'KeyS') triggerSlide();
+        });
+
+        let touchX = 0, touchY = 0, swiped = false;
+        window.addEventListener('touchstart', e => {
+            if (e.touches && e.touches.length > 0) {
+                touchX = e.touches[0].clientX;
+                touchY = e.touches[0].clientY;
+                swiped = false;
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchmove', e => {
+            if (!isPlaying || swiped || !e.touches || e.touches.length === 0) return;
+            const dx = e.touches[0].clientX - touchX;
+            const dy = e.touches[0].clientY - touchY;
+            if (Math.abs(dx) > 22 || Math.abs(dy) > 22) {
+                swiped = true;
+                if (Math.abs(dx) > Math.abs(dy)) dx > 0 ? moveRight() : moveLeft();
+                else dy > 0 ? triggerSlide() : triggerJump();
+            }
+        }, { passive: false });
+
+        const uiCoins = document.getElementById('coins-count');
+        const uiScore = document.getElementById('score-count');
+
+        function startGame() {
+            while (activeObstacles.length) {
+                const o = activeObstacles.pop();
+                o.visible = false;
+                obsPools[o.userData.type].push(o);
+            }
+            while (activeCoins.length) {
+                const c = activeCoins.pop();
+                c.visible = false;
+                coinPool.push(c);
+            }
+            while (activeParticles.length) {
+                const p = activeParticles.pop();
+                p.visible = false;
+                particlePool.push(p);
+            }
+
+            currentLane = 1;
+            player.position.set(0, 0, 0);
+            flipPivot.rotation.set(0, 0, 0);
+            rig.root.scale.set(1, 1, 1);
+            endSlide();
+            isJumping = false;
+            velocityY = 0;
+            jumpBuffer = 0;
+            currentTrick = null;
+            score = 0;
+            coins = 0;
+            gameSpeed = 18.0;
+            spawnTimer = 0;
+            runCycle = 0;
+            uiCoins.innerText = '0';
+            uiScore.innerText = '0';
+
+            document.getElementById('menu-screen').classList.add('hidden');
+            document.getElementById('gameover-screen').classList.add('hidden');
+            isPlaying = true;
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            deathCount++;
+            screenShake = 0.35;
+            document.getElementById('final-coins').innerText = coins;
+            document.getElementById('final-score').innerText = Math.floor(score);
+            document.getElementById('gameover-screen').classList.remove('hidden');
+            saveVKScore(Math.floor(score));
+            if (deathCount % 2 === 0) showVKAd();
+        }
+
+        document.getElementById('start-btn').addEventListener('click', startGame);
+        document.getElementById('restart-btn').addEventListener('click', startGame);
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.08);
+
+            if (isPlaying) {
+                gameSpeed += dt * 0.25;
+                score += dt * gameSpeed * 0.5;
+                uiScore.innerText = Math.floor(score);
+
+                roadTex.offset.y -= (gameSpeed * dt) / 10.0;
+                roadRoughTex.offset.y -= (gameSpeed * dt) / 10.0;
+
+                for (let i = 0; i < envObjects.length; i++) {
+                    envObjects[i].position.z += gameSpeed * dt;
+                    if (envObjects[i].position.z > 18) envObjects[i].position.z -= 154;
+                }
+
+                const targetX = LANES[currentLane];
+                const diffX = targetX - player.position.x;
+                player.position.x += diffX * 14 * dt;
+                rig.root.rotation.z = -diffX * 0.15;
+
+                camera.position.x += (player.position.x * 0.55 - camera.position.x) * 8 * dt;
+                camera.rotation.z += (-diffX * 0.025 - camera.rotation.z) * 8 * dt;
+                camera.fov += ((58 + (gameSpeed - 18.0) * 0.45) - camera.fov) * 4 * dt;
+                camera.updateProjectionMatrix();
+
+                if (jumpBuffer > 0) jumpBuffer -= dt;
+                if (isJumping) {
+                    player.position.y += velocityY * dt;
+                    velocityY -= 38 * dt;
+
+                    if (currentTrick) {
+                        trickProgress = Math.min(1, trickProgress + dt * 1.35);
+                        const ease = trickProgress < 0.5 ? 2 * trickProgress * trickProgress : 1 - Math.pow(-2 * trickProgress + 2, 2) / 2;
+                        flipPivot.rotation.x = -currentTrick.rx * ease;
+                        flipPivot.rotation.y = currentTrick.ry * ease;
+                        flipPivot.rotation.z = currentTrick.rz * ease;
+
+                        const tuck = Math.sin(trickProgress * Math.PI);
+                        rig.leftLeg.hip.rotation.x = 1.35 * tuck;
+                        rig.leftLeg.knee.rotation.x = -1.9 * tuck;
+                        rig.rightLeg.hip.rotation.x = 1.35 * tuck;
+                        rig.rightLeg.knee.rotation.x = -1.9 * tuck;
+                        rig.leftArm.shoulder.rotation.x = 1.1 * tuck;
+                        rig.leftArm.elbow.rotation.x = 1.6 * tuck;
+                        rig.rightArm.shoulder.rotation.x = 1.1 * tuck;
+                        rig.rightArm.elbow.rotation.x = 1.6 * tuck;
+                    }
+
+                    if (player.position.y <= 0) {
+                        player.position.y = 0;
+                        isJumping = false;
+                        velocityY = 0;
+                        currentTrick = null;
+                        flipPivot.rotation.set(0, 0, 0);
+                        screenShake = 0.09;
+                        if (jumpBuffer > 0) { jumpBuffer = 0; triggerJump(); }
+                    }
+                }
+
+                if (isSliding) {
+                    slideTimer -= dt;
+                    rig.root.scale.y += (0.48 - rig.root.scale.y) * 18 * dt;
+                    rig.torso.rotation.x += (0.65 - rig.torso.rotation.x) * 15 * dt;
+                    if (slideTimer <= 0) endSlide();
+                } else {
+                    rig.root.scale.y += (1.0 - rig.root.scale.y) * 18 * dt;
+                }
+
+                if (!isJumping && !isSliding) {
+                    runCycle += dt * gameSpeed * 0.78;
+                    const s = Math.sin(runCycle);
+                    const c = Math.cos(runCycle);
+
+                    rig.torso.rotation.x = -0.22 - Math.abs(c) * 0.04;
+                    rig.torso.rotation.y = s * 0.14;
+                    rig.head.rotation.x = 0.18;
+
+                    rig.leftLeg.hip.rotation.x = s * 0.95;
+                    rig.rightLeg.hip.rotation.x = -s * 0.95;
+                    rig.leftLeg.knee.rotation.x = -Math.max(0, -s * 1.1 + c * 0.45);
+                    rig.rightLeg.knee.rotation.x = -Math.max(0, s * 1.1 - c * 0.45);
+                    rig.leftLeg.ankle.rotation.x = s * 0.35;
+                    rig.rightLeg.ankle.rotation.x = -s * 0.35;
+
+                    rig.leftArm.shoulder.rotation.x = -s * 0.85;
+                    rig.rightArm.shoulder.rotation.x = s * 0.85;
+                    rig.leftArm.shoulder.rotation.z = -0.14;
+                    rig.rightArm.shoulder.rotation.z = 0.14;
+                    rig.leftArm.elbow.rotation.x = 1.15 + Math.max(0, s) * 0.45;
+                    rig.rightArm.elbow.rotation.x = 1.15 + Math.max(0, -s) * 0.45;
+
+                    rig.root.position.y = -0.95 + Math.abs(c) * 0.09;
+                }
+
+                spawnTimer -= dt;
+                if (spawnTimer <= 0) {
+                    spawnRow();
+                    spawnTimer = 24 / gameSpeed;
+                }
+
+                const pMinY = player.position.y;
+                const pMaxY = player.position.y + (isSliding ? 0.85 : 1.75);
+
+                for (let i = activeObstacles.length - 1; i >= 0; i--) {
+                    const o = activeObstacles[i];
+                    o.position.z += gameSpeed * dt;
+                    const u = o.userData;
+
+                    if (Math.abs(o.position.z) < u.halfD + 0.24 && Math.abs(o.position.x - player.position.x) < u.halfW + 0.22) {
+                        if (pMaxY > u.minY && pMinY < u.maxY) {
+                            gameOver();
+                            break;
+                        }
+                    }
+                    if (o.position.z > 12) {
+                        o.visible = false;
+                        obsPools[u.type].push(o);
+                        activeObstacles.splice(i, 1);
+                    }
+                }
+
+                for (let i = activeCoins.length - 1; i >= 0; i--) {
+                    const c = activeCoins[i];
+                    c.position.z += gameSpeed * dt;
+                    c.rotation.y += 3.5 * dt;
+
+                    if (Math.abs(c.position.z) < 0.7 && Math.abs(c.position.x - player.position.x) < 0.75 && Math.abs(c.position.y - (player.position.y + 0.9)) < 1.05) {
+                        coins++;
+                        score += 10;
+                        uiCoins.innerText = coins;
+                        spawnSparkles(c.position);
+                        c.visible = false;
+                        coinPool.push(c);
+                        activeCoins.splice(i, 1);
+                        continue;
+                    }
+                    if (c.position.z > 12) {
+                        c.visible = false;
+                        coinPool.push(c);
+                        activeCoins.splice(i, 1);
+                    }
+                }
+            }
+
+            if (screenShake > 0) {
+                camera.position.y = 3.1 + (Math.random() - 0.5) * screenShake;
+                screenShake -= dt * 1.5;
+            } else {
+                camera.position.y += (3.1 - camera.position.y) * 10 * dt;
+            }
+
+            for (let i = activeParticles.length - 1; i >= 0; i--) {
+                const p = activeParticles[i];
+                p.position.addScaledVector(p.userData.vel, dt);
+                p.userData.life -= dt;
+                p.scale.setScalar(Math.max(0.01, p.userData.life * 2.5));
+                if (p.userData.life <= 0) {
+                    p.visible = false;
+                    particlePool.push(p);
+                    activeParticles.splice(i, 1);
+                }
+            }
+
+            composer.render();
+        }
+        animate();
+    </script>
+</body>
+</html>
